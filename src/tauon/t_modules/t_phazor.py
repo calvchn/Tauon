@@ -97,9 +97,16 @@ class ClockFollow:
 		self.off = False
 		self.timer = Timer()
 
+	def reset(self) -> None:
+		self.off = False
+
 	def step(self, clock: float, target: float | None) -> float:
 		"""The clock after one tick toward target (None: nothing to follow)."""
 		if target is None or target < 0:
+			return clock
+		# Ignore stale end-of-track positions from an outgoing track right after starting a new track
+		if clock < 5.0 and target - clock > 10.0:
+			self.off = False
 			return clock
 		error = target - clock
 		if abs(error) < SYNC_SNAP:
@@ -2748,17 +2755,26 @@ def player4(tauon: Tauon) -> None:
 					)
 
 					cont = False
+					start_pos_ms = int(position * 1000)
+					saw_reset = False
 					check_timer = Timer()
 					check_timer.set()
 					transition_timer.set()
 					while True:
 						apply_playback_speed()
 						elapsed = transition_timer.hit()
+						if aud.get_position_ms() < start_pos_ms or aud.get_status() == 2:
+							saw_reset = True
 						if tauon.player4_state != PlayerState.PAUSED:
 							transition_time += elapsed * applied_rate
 							# Switch over when the join is heard
-							if transition_time > remain + output_delay() * applied_rate:
-								past_join = transition_time - remain
+							if transition_time > remain + output_delay() * applied_rate and saw_reset:
+								pos_now = backend_position()
+								past_join = (
+									pos_now
+									if pos_now is not None and pos_now < position
+									else max(0.0, transition_time - remain)
+								)
 								break
 						if pctl.commit and tauon.player4_state == PlayerState.PLAYING:
 							track(end=False)
@@ -2867,6 +2883,7 @@ def player4(tauon: Tauon) -> None:
 					note_open(target_path)
 					# Where backend_position() has the new track by now
 					pctl.playing_time = pctl.jump_time + past_join
+					clock_follow.reset()
 				else:
 					if pctl.commit and subcommand != "repeat":
 						pctl.advance(quiet=True, end=True)
@@ -2900,6 +2917,7 @@ def player4(tauon: Tauon) -> None:
 					loaded_track_manifest = manifest_path is not None
 					loaded_track_growing = growing_unfinished = target_growing
 					pctl.playing_time = pctl.jump_time
+					clock_follow.reset()
 					if pctl.commit is not None and subcommand == "repeat":
 						# A repeat restarting the track, as the gapless path reports it
 						pctl.update_change()
@@ -3093,8 +3111,10 @@ def player4(tauon: Tauon) -> None:
 							aud.pause()
 					else:
 						aud.seek(int((pctl.new_time + pctl.start_time_target) * 1000), prefs.pa_fast_seek)
+						aud.wait_for_command()
 
 					pctl.playing_time = pctl.new_time
+					clock_follow.reset()
 
 				pctl.decode_time = pctl.playing_time
 				wall_timer.set()
@@ -3130,6 +3150,7 @@ def player4(tauon: Tauon) -> None:
 
 				tauon.player4_state = PlayerState.STOPPED
 				pctl.playing_time = 0
+				clock_follow.reset()
 				pctl.replaygain_applied = False
 				pctl.output_compression_active = False
 				pctl.output_compression_reduction_db = 0

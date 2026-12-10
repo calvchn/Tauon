@@ -4907,11 +4907,20 @@ static void seek_pcm(int milliseconds, bool paused) {
 	buff_reset();
 	fade_fill = fade_position = 0;
 	reset_set = false;
+	heard_clear();
 	buffer_unlock();
 	// FLAC's seek callback appends the target block, so the ring must
 	// already be empty. A paused seek retains that block until resume.
 	decode_seek(milliseconds, sample_rate_src);
-	position_count = (int) ((int64_t) current_sample_rate * milliseconds / 1000);
+	int64_t pos_src = -1;
+	if (codec == OPUS) pos_src = samples_decoded;
+	else if (codec == VORBIS) pos_src = ov_pcm_tell(&vf);
+	else if (codec == MPG) pos_src = mpg123_tell(mh);
+	if (pos_src >= 0 && sample_rate_src > 0) {
+		position_count = (int) (pos_src * current_sample_rate / sample_rate_src);
+	} else {
+		position_count = (int) ((int64_t) current_sample_rate * milliseconds / 1000);
+	}
 	mode = paused ? PAUSED : PLAYING;
 	command = NONE;
 }
@@ -6132,10 +6141,18 @@ void pump_decode() {
 		}
 		log_msg(LOG_ERROR, "ph: Pump wrong samplerate");
 		stop_out();
+		buffer_lock();
 		fade_fill = 0;
 		fade_position = 0;
+		if (reset_set) {
+			position_count = reset_set_value;
+			reset_set = false;
+		}
+		reset_set_byte = 0;
 		reset_set_value = 0;
 		buff_reset();
+		heard_clear();
+		buffer_unlock();
 		start_out();
 		if (!pulse_connected) return;
 		src_reset(src);
@@ -6219,11 +6236,16 @@ void pump_decode() {
 			return;
 		}
 		log_msg(LOG_INFO, "ph: Requesting device samplerate %d", sample_rate_src);
+		buffer_lock();
 		fade_fill = 0;
 		fade_position = 0;
+		if (reset_set) {
+			position_count = reset_set_value;
+			reset_set = false;
+		}
+		reset_set_byte = 0;
 		reset_set_value = 0;
 		buff_reset();
-		buffer_lock();
 		heard_clear();
 		buffer_unlock();
 		pipe_requested_rate = sample_rate_src;
