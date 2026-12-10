@@ -13,6 +13,7 @@ from typing import Optional
 
 import requests
 
+from tauon.t_modules.t_zipline import get_uploaded_art_url as get_zipline_art_url
 from tauon.t_modules.t_atmrip import get_uploaded_art_url as get_atmrip_art_url
 from tauon.t_modules.t_litterbox import get_uploaded_art_url as get_litterbox_art_url
 
@@ -254,6 +255,7 @@ def discord_loop_entrypoint(main) -> None:
                 prefs.discord_keep_idle,
                 prefs.discord_litterbox_upload,
                 prefs.discord_atmrip_upload,
+                prefs.discord_zipline_upload,
                 prefs.discord_art_musicbrainz,
                 prefs.discord_art_deezer,
                 prefs.discord_art_itunes,
@@ -470,6 +472,11 @@ def discord_loop_entrypoint(main) -> None:
                                 url = get_atmrip_art_url(main, tr)
                             except Exception:
                                 logging.exception("Discord art upload to atm.rip failed")
+                        if prefs.discord_zipline_upload:
+                            try:
+                                url = get_zipline_art_url(main, tr)
+                            except Exception:
+                                logging.exception("Discord art upload to Zipline failed")
                         if not url and prefs.discord_litterbox_upload:
                             try:
                                 url = get_litterbox_art_url(main, tr)

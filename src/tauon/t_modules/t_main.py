@@ -293,6 +293,7 @@ from tauon.t_modules.t_guitar_chords import GuitarChords  # noqa: E402
 from tauon.t_modules.t_jellyfin import Jellyfin
 from tauon.t_modules.t_art_catalogue import ArtCatalogue  # noqa: E402
 from tauon.t_modules.t_atmrip import AtmRipCache  # noqa: E402
+from tauon.t_modules.t_zipline import ZiplineCache  # noqa: E402
 from tauon.t_modules.t_litterbox import LitterboxCache, get_uploaded_art_url  # noqa: E402
 from tauon.t_modules.t_locale import get_translation_languages  # noqa: E402
 from tauon.t_modules.t_gallery_prefetch import GalleryPrefetch, album_is_singles, anchor_scroll, gallery_top_nudge, layout_usable, locate_scroll, scroll_anchor  # noqa: E402
@@ -8984,6 +8985,7 @@ class Tauon:
 		self.litterbox:                      LitterboxCache = LitterboxCache(self.user_directory)
 		self.art_catalogue:                    ArtCatalogue = ArtCatalogue(self.t_agent)
 		self.atmrip:                           AtmRipCache = AtmRipCache(self.user_directory)
+		self.zipline:                           ZiplineCache = ZiplineCache(self.user_directory)
 		self.tool_tip:                               ToolTip = ToolTip(tauon=self)
 		self.tool_tip2:                              ToolTip = ToolTip(tauon=self)
 		self.columns_tool_tip:                      ToolTip3 = ToolTip3(tauon=self)
@@ -24230,6 +24232,7 @@ class Tauon:
 			# Uploaded art links, so we know when they expire across restarts
 			self.litterbox.save()
 			self.atmrip.save()
+			self.zipline.save()
 
 			save_prefs(bag=self.bag)
 
@@ -35507,6 +35510,8 @@ class Over:
 		self.theme_editor_title_box: TextBox2 = TextBox2(tauon=tauon)
 		self.artist_joiner_box: TextBox2 = TextBox2(tauon=tauon)
 		self.artist_joiner_custom = False
+		self.discord_zipline_instance_box: TextBox2 = TextBox2(tauon=tauon)
+		self.discord_zipline_token_box: TextBox2 = TextBox2(tauon=tauon)
 		self.theme_editor_original_colours: ColoursClass | None = None
 		self.theme_editor_draft_colours: ColoursClass | None = None
 		self.theme_editor_original_theme_name = ""
@@ -37997,6 +38002,9 @@ class Over:
 			_("Keep idle"): "discord rich presence idle paused status",
 			_("Upload to catbox.moe"): "discord rich presence cover art image upload catbox litterbox",
 			_("Upload to atm.rip"): "discord rich presence cover art image upload atm.rip atmrip",
+			_("Upload to Zipline"): "discord rich presence cover art image upload zipline",
+			_("Zipline Token"): "discord rich presence cover art image upload zipline token",
+			_("Zipline Instance"): "discord rich presence cover art image upload zipline instance",
 			_("MusicBrainz"): "discord rich presence cover art image album lookup musicbrainz cover art archive caa",
 			_("Deezer"): "discord rich presence cover art image album lookup deezer",
 			_("iTunes Store"): "discord rich presence cover art image album lookup itunes apple music",
@@ -39878,6 +39886,13 @@ class Over:
 		rows.note(_("The uploads below send your album art to third-party file hosts. Turn them on at your own discretion."), info=True)
 		prefs.discord_litterbox_upload = rows.switch(prefs.discord_litterbox_upload, _("Upload to catbox.moe"))
 		prefs.discord_atmrip_upload = rows.switch(prefs.discord_atmrip_upload, _("Upload to atm.rip"))
+		prefs.discord_zipline_upload = rows.switch(prefs.discord_zipline_upload, _("Upload to Zipline"))
+		instance = rows.text_field(_("Zipline Instance"), self.discord_zipline_instance_box, prefs.discord_zipline_instance)
+		token = rows.text_field(_("Zipline Token"), self.discord_zipline_token_box, prefs.discord_zipline_token)
+		if instance:
+				prefs.discord_zipline_instance = instance
+		if token:
+				prefs.discord_zipline_token = token
 
 	def settings_body_lyrics(self, rows: SettingsRows) -> None:
 		prefs = self.prefs
@@ -62784,6 +62799,9 @@ def save_prefs(bag: Bag) -> None:
 	cf.update_value("discord-keep-idle",            prefs.discord_keep_idle)
 	cf.update_value("discord-litterbox-upload",     prefs.discord_litterbox_upload)
 	cf.update_value("discord-atmrip-upload",        prefs.discord_atmrip_upload)
+	cf.update_value("discord-zipline-upload",       prefs.discord_zipline_upload)
+	cf.update_value("discord-zipline-instance",     prefs.discord_zipline_instance)
+	cf.update_value("discord-zipline-token",        prefs.discord_zipline_token)
 	cf.update_value("discord-art-musicbrainz",      prefs.discord_art_musicbrainz)
 	cf.update_value("discord-art-deezer",           prefs.discord_art_deezer)
 	cf.update_value("discord-art-itunes",           prefs.discord_art_itunes)
@@ -63319,6 +63337,15 @@ def load_prefs(bag: Bag) -> None:
 	prefs.discord_litterbox_upload = cf.sync_add(
 		"bool", "discord-litterbox-upload", prefs.discord_litterbox_upload,
 		"Upload local album art to litterbox.catbox.moe (3 day expiry) for Discord rich presence")
+	prefs.discord_zipline_upload = cf.sync_add(
+		"bool", "discord-zipline-upload", prefs.discord_zipline_upload,
+		"Upload local album art to Zipline for Discord rich presence")
+	prefs.discord_zipline_instance = cf.sync_add(
+		"string", "discord-zipline-instance", prefs.discord_zipline_instance,
+		"The zipline endpoints to use for upload. E.g. https://zipline.example.com")
+	prefs.discord_zipline_token = cf.sync_add(
+		"string", "discord-zipline-token", prefs.discord_zipline_token,
+		"The Zipline token. Required.")
 	prefs.discord_atmrip_upload = cf.sync_add(
 		"bool", "discord-atmrip-upload", prefs.discord_atmrip_upload,
 		"Upload local album art to atm.rip (1 day expiry) for Discord rich presence")
@@ -66763,6 +66790,7 @@ def main(holder: Holder) -> Iterator[None]:
 	# Drops links that expired while closed, so they re-upload on demand
 	tauon.litterbox.load()
 	tauon.atmrip.load()
+	tauon.zipline.load()
 
 	# Retry scrobbles left unsent last session
 	tauon.lfm_scrobbler.queue.load()

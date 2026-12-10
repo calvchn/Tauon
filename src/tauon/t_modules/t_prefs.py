@@ -135,6 +135,9 @@ class Prefs:
 	discord_keep_idle:           bool = False
 	discord_litterbox_upload:    bool = False
 	discord_atmrip_upload:       bool = False
+	discord_zipline_upload:      bool = False
+	discord_zipline_instance:    str = ""
+	discord_zipline_token:       str = ""
 	# Online album art sources for the presence, each opted into
 	discord_art_musicbrainz:     bool = False
 	discord_art_deezer:          bool = False
